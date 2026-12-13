@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -17,7 +18,8 @@ public static class GroqOpenApiSpecExtractor
         var payload = new StringBuilder();
         foreach (Match match in Regex.Matches(html, @"self\.__next_f\.push\((?<json>\[.*?\])\)</script>", RegexOptions.Singleline))
         {
-            using JsonDocument chunk = JsonDocument.Parse(match.Groups["json"].Value);
+            Group json = match.Groups["json"];
+            using JsonDocument chunk = JsonDocument.Parse(html.AsMemory(json.Index, json.Length));
             JsonElement array = chunk.RootElement;
             if (array.GetArrayLength() == 2 && array[0].ValueKind == JsonValueKind.Number &&
                 array[0].GetInt32() == 1 && array[1].ValueKind == JsonValueKind.String)
@@ -29,13 +31,23 @@ public static class GroqOpenApiSpecExtractor
         int start = text.IndexOf(marker, StringComparison.Ordinal);
         if (start >= 0)
         {
-            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(text[(start + marker.Length)..]));
-            using JsonDocument document = JsonDocument.ParseValue(ref reader);
-            JsonElement root = document.RootElement;
-            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("openapi", out JsonElement version) &&
-                version.ValueKind == JsonValueKind.String && root.TryGetProperty("paths", out JsonElement paths) &&
-                paths.ValueKind == JsonValueKind.Object && paths.EnumerateObject().MoveNext())
-                return root.GetRawText();
+            ReadOnlySpan<char> suffix = text.AsSpan(start + marker.Length);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(suffix));
+            try
+            {
+                int length = Encoding.UTF8.GetBytes(suffix, buffer);
+                var reader = new Utf8JsonReader(buffer.AsSpan(0, length));
+                using JsonDocument document = JsonDocument.ParseValue(ref reader);
+                JsonElement root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("openapi", out JsonElement version) &&
+                    version.ValueKind == JsonValueKind.String && root.TryGetProperty("paths", out JsonElement paths) &&
+                    paths.ValueKind == JsonValueKind.Object && paths.EnumerateObject().MoveNext())
+                    return root.GetRawText();
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
 
         throw new InvalidOperationException("Groq API reference did not contain a valid embedded OpenAPI document.");
