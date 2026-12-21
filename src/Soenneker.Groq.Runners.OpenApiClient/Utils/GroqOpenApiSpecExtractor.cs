@@ -16,10 +16,11 @@ public static class GroqOpenApiSpecExtractor
     public static string Extract(string html)
     {
         var payload = new StringBuilder();
-        foreach (Match match in Regex.Matches(html, @"self\.__next_f\.push\((?<json>\[.*?\])\)</script>", RegexOptions.Singleline))
+        const string prefix = "self.__next_f.push(";
+        const string suffixTag = ")</script>";
+        foreach (ValueMatch match in Regex.EnumerateMatches(html, @"self\.__next_f\.push\(\[.*?\]\)</script>", RegexOptions.Singleline))
         {
-            Group json = match.Groups["json"];
-            using JsonDocument chunk = JsonDocument.Parse(html.AsMemory(json.Index, json.Length));
+            using JsonDocument chunk = JsonDocument.Parse(html.AsMemory(match.Index + prefix.Length, match.Length - prefix.Length - suffixTag.Length));
             JsonElement array = chunk.RootElement;
             if (array.GetArrayLength() == 2 && array[0].ValueKind == JsonValueKind.Number &&
                 array[0].GetInt32() == 1 && array[1].ValueKind == JsonValueKind.String)
