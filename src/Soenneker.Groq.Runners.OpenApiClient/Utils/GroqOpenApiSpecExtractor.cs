@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Soenneker.Utils.PooledStringBuilders;
 
 namespace Soenneker.Groq.Runners.OpenApiClient.Utils;
 
@@ -15,7 +16,7 @@ public static class GroqOpenApiSpecExtractor
     /// <exception cref="InvalidOperationException">The page does not contain a valid OpenAPI document.</exception>
     public static string Extract(string html)
     {
-        var payload = new StringBuilder();
+        using var payload = new PooledStringBuilder(stackalloc char[512]);
         const string prefix = "self.__next_f.push(";
         const string suffixTag = ")</script>";
         foreach (ValueMatch match in Regex.EnumerateMatches(html, @"self\.__next_f\.push\(\[.*?\]\)</script>", RegexOptions.Singleline))
@@ -27,12 +28,12 @@ public static class GroqOpenApiSpecExtractor
                 payload.Append(array[1].GetString());
         }
 
-        string text = payload.ToString();
+        ReadOnlySpan<char> text = payload.AsSpan();
         const string marker = "\"openapiSpec\":";
         int start = text.IndexOf(marker, StringComparison.Ordinal);
         if (start >= 0)
         {
-            ReadOnlySpan<char> suffix = text.AsSpan(start + marker.Length);
+            ReadOnlySpan<char> suffix = text[(start + marker.Length)..];
             byte[] buffer = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(suffix));
             try
             {
